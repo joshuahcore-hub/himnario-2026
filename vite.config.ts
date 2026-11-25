@@ -104,7 +104,8 @@ export default defineConfig({
         clientsClaim: true,
         skipWaiting: true,
         navigateFallback: "/index.html",
-        navigateFallbackDenylist: [/^\/api\//],
+        // 1.33.9: el archivo de la app Android (assetlinks) y el APK se piden al servidor, nunca index.html.
+        navigateFallbackDenylist: [/^\/api\//, /^\/\.well-known\//, /\.apk$/],
         // Notificaciones (1.11.0): el service worker carga public/sw-push.js (push, tocar, "Marcar como vista").
         importScripts: ["sw-push.js"],
         runtimeCaching: [
