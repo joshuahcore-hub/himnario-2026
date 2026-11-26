@@ -2,6 +2,7 @@
 // Se guarda una copia local para que la app sepa el rol aunque no haya internet.
 import { createContext, useCallback, useContext, useEffect, useState, ReactNode } from 'react';
 import { api } from '@/lib/api';
+import { applyTheme } from '@/hooks/useTheme';
 
 export type EstadoAcceso = 'ninguno' | 'pendiente' | 'aprobado' | 'rechazado' | 'deshabilitado';
 
@@ -18,6 +19,8 @@ export interface Acceso {
   ve_minutas?: boolean;
   /** (1.12.0) Generar la proyección (PowerPoint del culto). El admin siempre. */
   proyeccion?: boolean;
+  /** (1.34.0) Ajustes que Claude le puso a este equipo con el conector interno (tema). n = marca para aplicarlos una sola vez. */
+  ajustes?: { tema?: 'dark' | 'light'; n?: number };
 }
 
 interface ContextoAcceso extends Acceso {
@@ -39,6 +42,26 @@ interface ContextoAcceso extends Acceso {
 }
 
 const GUARDADO = 'himnario_acceso';
+const AJUSTES_VISTOS = 'himnario_ajustes_vistos';
+
+/** (1.34.0) Aplica UNA vez los ajustes del conector (si después la persona cambia el tema a mano, se respeta)
+ *  y le avisa al servidor que ya quedaron puestos. */
+function aplicarAjustesRemotos(a: Acceso) {
+  const n = a.ajustes?.n;
+  if (!n) return;
+  let visto = 0;
+  try { visto = Number(localStorage.getItem(AJUSTES_VISTOS)) || 0; } catch {}
+  if (n <= visto) return;
+  const tema = a.ajustes?.tema;
+  if (tema === 'dark' || tema === 'light') {
+    const actual = document.documentElement.classList.contains('dark') ? 'dark' : 'light';
+    if (actual !== tema) applyTheme(tema);
+  }
+  try { localStorage.setItem(AJUSTES_VISTOS, String(n)); } catch {}
+  api('acceso/yo', { metodo: 'PATCH', datos: { ajustes_vistos: n } }).catch(() => {
+    try { localStorage.setItem(AJUSTES_VISTOS, String(visto)); } catch {} // sin red: se vuelve a avisar la próxima vez (el tema ya quedó)
+  });
+}
 
 export const COLORES = [
   '#E57373', '#F06292', '#BA68C8', '#9575CD', '#7986CB',
@@ -65,7 +88,9 @@ export function AccesoProvider({ children }: { children: ReactNode }) {
 
   const recargar = useCallback(async () => {
     try {
-      guardar(await api<Acceso>('acceso/yo'));
+      const a = await api<Acceso>('acceso/yo');
+      guardar(a);
+      aplicarAjustesRemotos(a);
     } catch {
       // Sin internet: se mantiene la copia local.
     }

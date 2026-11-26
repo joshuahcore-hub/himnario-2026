@@ -14,6 +14,8 @@ interface Env {
   GEMINI_MODELO?: string;
   /** Secreto compartido con el PC de respaldo (Ollama) para que pueda avisar que está en línea. */
   PC_SECRET?: string;
+  /** (1.34.0) Secreto del CONECTOR interno: Claude lee los equipos y les pone ajustes (tema) desde el PC, sin tocar su pantalla. */
+  CONECTOR_SECRET?: string;
   /** Notificaciones (1.11.0): par de claves VAPID de la app (secretos; ver scripts/claves-notificaciones.mjs).
    *  VAPID_PRIVADA = JWK (JSON) de la clave privada P-256; VAPID_PUBLICA = clave pública (base64url, sin comprimir). */
   VAPID_PRIVADA?: string;
@@ -38,6 +40,8 @@ interface Dispositivo {
   ve_minutas: number;
   /** 1 = puede generar la proyección (PowerPoint del culto). El admin siempre. (1.12.0) */
   proyeccion: number;
+  /** (1.34.0) Ajustes que puso el conector: JSON {tema, n}. */
+  ajustes_remotos?: string | null;
 }
 
 const COLORES = [
@@ -75,7 +79,7 @@ function llaveDe(request: Request): string | null {
 async function dispositivoActual(request: Request, env: Env): Promise<Dispositivo | null> {
   const llave = llaveDe(request);
   if (!llave) return null;
-  return env.DB.prepare('SELECT id, nombre, color, rol, estado, crea_minutas, recordatorios_otros, ve_minutas, proyeccion FROM dispositivos WHERE llave_hash = ?')
+  return env.DB.prepare('SELECT id, nombre, color, rol, estado, crea_minutas, recordatorios_otros, ve_minutas, proyeccion, ajustes_remotos FROM dispositivos WHERE llave_hash = ?')
     .bind(await sha256(llave)).first<Dispositivo>();
 }
 
@@ -94,8 +98,12 @@ function exigirConNombre(d: Dispositivo | null): Dispositivo {
 const puedeDejarAOtros = (d: Dispositivo) => d.rol === 'admin' || !!d.recordatorios_otros;
 
 /** Lo que el celular necesita saber de sí mismo. */
-const datosAcceso = (d: { nombre: string; color: string; rol: string; estado: string; crea_minutas?: number; recordatorios_otros?: number; ve_minutas?: number; proyeccion?: number }) => ({
+const leerAjustesRemotos = (texto?: string | null) => {
+  try { const a = texto ? JSON.parse(texto) : null; return a && typeof a === 'object' ? a : undefined; } catch { return undefined; }
+};
+const datosAcceso = (d: { nombre: string; color: string; rol: string; estado: string; crea_minutas?: number; recordatorios_otros?: number; ve_minutas?: number; proyeccion?: number; ajustes_remotos?: string | null }) => ({
   nombre: d.nombre, color: d.color, rol: d.rol, estado: d.estado,
+  ajustes: leerAjustesRemotos(d.ajustes_remotos),
   proyeccion: d.rol === 'admin' || !!d.proyeccion,
   ve_minutas: d.rol === 'admin' || d.ve_minutas !== 0,
   crea_minutas: d.rol === 'admin' || d.crea_minutas !== 0,
@@ -410,6 +418,13 @@ async function rutasAcceso(request: Request, env: Env, partes: string[], ip: str
     const d = await dispositivoActual(request, env);
     if (!d) throw new ErrorApi(404, 'Este dispositivo no ha pedido acceso.');
     const body = await leerJson(request);
+    // (1.34.0) El equipo avisa que ya aplicó los ajustes del conector (marca n): solo eso, sin tocar nombre ni color.
+    if (body.ajustes_vistos !== undefined && body.nombre === undefined && body.color === undefined) {
+      const n = Number(body.ajustes_vistos);
+      if (!Number.isSafeInteger(n) || n < 0) throw new ErrorApi(400, 'Marca no válida.');
+      await env.DB.prepare('UPDATE dispositivos SET ajustes_vistos = ? WHERE id = ?').bind(n, d.id).run();
+      return json(datosAcceso(d));
+    }
     const nombre = body.nombre !== undefined ? validarNombre(body.nombre) : d.nombre;
     const color = body.color !== undefined ? validarColor(body.color) : d.color;
     await env.DB.prepare('UPDATE dispositivos SET nombre = ?, color = ?, actualizado = ? WHERE id = ?')
@@ -771,6 +786,27 @@ async function rutasPc(request: Request, env: Env, partes: string[]): Promise<Re
   await guardarConfig(env, 'pc_url', body.url);
   await guardarConfig(env, 'pc_visto', String(Date.now()));
   return json({ ok: true });
+}
+
+// ---------- Conector interno (1.34.0, Josué 26-11-2026: «con el conector del himnario, que lo maneje en el celular») ----------
+// Solo para Claude desde el PC (cabecera x-conector-secreto = secreto CONECTOR_SECRET). Lista los equipos y les pone
+// ajustes (tema claro/oscuro) que la app aplica sola al abrirse; el equipo devuelve la marca y aquí se ve si ya lo aplicó.
+async function rutasConector(request: Request, env: Env, partes: string[]): Promise<Response> {
+  if (!env.CONECTOR_SECRET || (request.headers.get('x-conector-secreto') || '') !== env.CONECTOR_SECRET) throw new ErrorApi(401, 'No autorizado.');
+  if (partes[1] === 'dispositivos' && !partes[2] && request.method === 'GET') {
+    const { results } = await env.DB.prepare(`SELECT id, nombre, color, rol, estado, crea_minutas, ve_minutas, ajustes_remotos, ajustes_vistos,
+      creado, actualizado FROM dispositivos ORDER BY creado`).all<any>();
+    return json(results.map(f => ({ ...f, ajustes_remotos: leerAjustesRemotos(f.ajustes_remotos) ?? null })));
+  }
+  if (partes[1] === 'dispositivos' && partes[2] && partes[3] === 'ajustes' && request.method === 'POST') {
+    const body = await leerJson(request);
+    if (body.tema !== 'dark' && body.tema !== 'light') throw new ErrorApi(400, 'Tema no válido (dark o light).');
+    const ajustes = { tema: body.tema, n: Date.now() };
+    const r = await env.DB.prepare('UPDATE dispositivos SET ajustes_remotos = ? WHERE id = ?').bind(JSON.stringify(ajustes), partes[2]).run();
+    if (!r.meta.changes) throw new ErrorApi(404, 'Ese equipo no existe.');
+    return json({ ok: true, ajustes });
+  }
+  throw new ErrorApi(404, 'Ruta no encontrada.');
 }
 
 // ---------- Recordatorios (1.7.0) ----------
@@ -1496,6 +1532,7 @@ export const onRequest: PagesFunction<Env> = async ({ request, env: envBase, par
       case 'admin': return await rutasAdmin(request, env, partes, ip);
       case 'ia': return await rutasIa(request, env, partes);
       case 'pc': return await rutasPc(request, env, partes);
+      case 'conector': return await rutasConector(request, env, partes);
       case 'recordatorios': return await rutasRecordatorios(request, env, partes);
       case 'personas': return await rutasPersonas(request, env);
       case 'notificaciones': return await rutasNotificaciones(request, env, partes);
