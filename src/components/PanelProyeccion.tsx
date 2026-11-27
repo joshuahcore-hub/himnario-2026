@@ -10,7 +10,7 @@ import { useAlTocarFuera } from '@/hooks/useAlTocarFuera';
 import { useI18n } from '@/lib/i18n/index';
 import { ErrorDeRed } from '@/lib/api';
 import type { MinutaData } from '@/lib/types';
-import { carpetaGuardada, clavesDeMinuta, elegirCarpeta, especialesConLetra, generarProyeccion, leerBiblia, leerMeta, letraEspecial, nombreArchivo, permisoCarpeta, puedeElegirCarpeta,
+import { CarpetaNoSirve, carpetaGuardada, olvidarCarpeta, clavesDeMinuta, elegirCarpeta, especialesConLetra, generarProyeccion, leerBiblia, leerMeta, letraEspecial, nombreArchivo, permisoCarpeta, puedeElegirCarpeta,
   type Biblia, type MetaProyeccion } from '@/lib/proyeccion';
 
 /** (1.13.4, Josué) Largo máximo de la escritura: lo que cabe bien en la portada (≈3–4 versículos). */
@@ -129,11 +129,22 @@ export default function PanelProyeccion({ abierto, onCerrar, minuta }: {
 
   const generar = async () => {
     if (!texto || estado) return;
-    // El permiso de la carpeta se pide AQUÍ, dentro del clic (después ya no se puede).
-    const destino = carpeta && (await permisoCarpeta(carpeta)) ? carpeta : null;
+    // (1.34.1) La ruedita aparece AL TIRO: antes, si Chrome se colgaba con la carpeta, el botón no mostraba nada.
+    setEstado({ etapa: 'bajando', progreso: 0 });
     try {
+      // El permiso de la carpeta se pide AQUÍ, dentro del clic (después ya no se puede). Nunca se queda esperando.
+      const permiso = carpeta ? await permisoCarpeta(carpeta) : 'no';
+      let aviso = '';
+      if (carpeta && permiso === 'colgada') {
+        // La carpeta (p. ej. «Mi unidad» de Google Drive) cuelga a Chrome: se olvida y se guarda en Descargas.
+        aviso = t.proy_carpeta_colgada(carpeta.name);
+        olvidarCarpeta(); setCarpeta(null);
+      }
+      const destino = carpeta && permiso === 'si' ? carpeta : null;
       const r = await generarProyeccion(minuta, { versiculo: texto, referencia }, setEstado, destino, pred?.archivo.slice(0) ?? null);
+      if (r.carpetaFallo && destino) { aviso = t.proy_carpeta_colgada(destino.name); olvidarCarpeta(); setCarpeta(null); }
       toast.success(r.carpeta ? `${t.proy_guardado(r.carpeta)}: ${nombreArchivo(minuta.fecha)}` : `${t.proy_listo}: ${nombreArchivo(minuta.fecha)}`);
+      if (aviso) toast.warning(aviso, { duration: 15_000 });
       if (r.sinLetra.length) toast.error(t.proy_sin_letra(r.sinLetra.join(', ')));
       onCerrar();
     } catch (e: any) {
@@ -141,6 +152,11 @@ export default function PanelProyeccion({ abierto, onCerrar, minuta }: {
     } finally {
       setEstado(null);
     }
+  };
+
+  const cambiarCarpeta = async () => {
+    try { const c = await elegirCarpeta(); if (c) setCarpeta(c); }
+    catch (e) { if (e instanceof CarpetaNoSirve) toast.error(t.proy_carpeta_no_sirve, { duration: 12_000 }); }
   };
 
   return (
@@ -208,7 +224,7 @@ export default function PanelProyeccion({ abierto, onCerrar, minuta }: {
                 <FolderOpen size={14} className="shrink-0" />
                 <span>{t.proy_guardar_en}</span>
                 <span className="font-semibold text-foreground truncate">{carpeta?.name ?? t.proy_descargas}</span>
-                <button type="button" onClick={async () => { const c = await elegirCarpeta(); if (c) setCarpeta(c); }}
+                <button type="button" onClick={cambiarCarpeta}
                         className="ml-1 underline underline-offset-2 hover:text-foreground">{carpeta ? t.proy_cambiar : t.proy_elegir_carpeta}</button>
               </div>
             )}

@@ -295,6 +295,8 @@ export interface Translations {
   proy_elegir_carpeta: string;
   proy_cambiar: string;
   proy_guardado: (carpeta: string) => string;
+  proy_carpeta_colgada: (carpeta: string) => string;
+  proy_carpeta_no_sirve: string;
   proy_sin_letra: (nombres: string) => string;
   pred_boton: string;
   pred_texto: string;
@@ -726,6 +728,8 @@ export const es: Translations = {
   proy_elegir_carpeta: 'Elegir carpeta',
   proy_cambiar: 'Cambiar',
   proy_guardado: c => `Guardado en «${c}»`,
+  proy_carpeta_colgada: c => `Chrome no respondió al guardar en «${c}» (Google Drive). Quedó en Descargas y desde ahora se guarda ahí. Si quieres otra carpeta, elige una del computador (por ejemplo el Escritorio).`,
+  proy_carpeta_no_sirve: 'Chrome no puede guardar directo en esa carpeta (Google Drive). Elige una carpeta del computador, por ejemplo el Escritorio.',
   proy_sin_letra: n => `No se pudo leer la letra de: ESPECIAL ${n} (quedó solo su nombre)`,
   pred_boton: 'Añadir PowerPoint',
   pred_texto: 'Arrastra aquí el PowerPoint de la predicación (fondo negro). Se guarda listo para proyectar: fondo claro, letra negra y sin acotaciones.',
@@ -1155,6 +1159,8 @@ export const en: Translations = {
   proy_elegir_carpeta: 'Choose folder',
   proy_cambiar: 'Change',
   proy_guardado: c => `Saved to “${c}”`,
+  proy_carpeta_colgada: c => `Chrome did not respond when saving to “${c}” (Google Drive). It was saved to Downloads, and it will be saved there from now on. To use another folder, pick one on this computer (e.g. the Desktop).`,
+  proy_carpeta_no_sirve: 'Chrome cannot save directly to that folder (Google Drive). Pick a folder on this computer, e.g. the Desktop.',
   proy_sin_letra: n => `Could not read the lyrics of: ESPECIAL ${n} (only its name was added)`,
   pred_boton: 'Add PowerPoint',
   pred_texto: 'Drop the sermon PowerPoint (black background) here. It is saved ready to project: light background, black text, no notes.',
@@ -1584,6 +1590,8 @@ export const pt: Translations = {
   proy_elegir_carpeta: 'Escolher pasta',
   proy_cambiar: 'Mudar',
   proy_guardado: c => `Salvo em «${c}»`,
+  proy_carpeta_colgada: c => `O Chrome não respondeu ao salvar em «${c}» (Google Drive). Foi salvo em Downloads, e a partir de agora será salvo lá. Para usar outra pasta, escolha uma deste computador (por exemplo a Área de trabalho).`,
+  proy_carpeta_no_sirve: 'O Chrome não consegue salvar direto nessa pasta (Google Drive). Escolha uma pasta deste computador, por exemplo a Área de trabalho.',
   proy_sin_letra: n => `Não foi possível ler a letra de: ESPECIAL ${n} (ficou só o nome)`,
   pred_boton: 'Adicionar PowerPoint',
   pred_texto: 'Arraste aqui o PowerPoint da pregação (fundo preto). É salvo pronto para projetar: fundo claro, letra preta e sem anotações.',

@@ -163,26 +163,51 @@ export async function carpetaGuardada(): Promise<Carpeta | null> {
     });
   } catch { return null; }
 }
-/** Abre el selector de carpetas (empieza en el Escritorio) y la recuerda. null si se canceló. */
-export async function elegirCarpeta(): Promise<Carpeta | null> {
-  try {
-    const c: Carpeta = await (window as any).showDirectoryPicker({ id: 'proyeccion', mode: 'readwrite', startIn: 'desktop' });
-    const db = await baseCarpeta();
-    await new Promise<void>((ok, mal) => {
-      const tx = db.transaction('carpeta', 'readwrite');
-      tx.objectStore('carpeta').put(c, 'destino');
-      tx.oncomplete = () => ok();
-      tx.onerror = () => mal(tx.error);
-    });
-    return c;
-  } catch { return null; }
+/** (1.34.1) Corta una espera que Chrome deja colgada para siempre: devuelve COLGADA en vez de quedarse esperando. */
+export const COLGADA = Symbol('colgada');
+export function conLimite<T>(p: Promise<T>, ms: number): Promise<T | typeof COLGADA> {
+  return Promise.race([p, new Promise<typeof COLGADA>(ok => setTimeout(() => ok(COLGADA), ms))]);
 }
-/** Pide (si hace falta) el permiso de escribir en la carpeta. Llamarlo AL TOCAR "Generar" (necesita el toque). */
-export async function permisoCarpeta(c: Carpeta): Promise<boolean> {
+
+async function guardarCarpeta(c: Carpeta | null): Promise<void> {
+  const db = await baseCarpeta();
+  await new Promise<void>((ok, mal) => {
+    const tx = db.transaction('carpeta', 'readwrite');
+    if (c) tx.objectStore('carpeta').put(c, 'destino'); else tx.objectStore('carpeta').delete('destino');
+    tx.oncomplete = () => ok();
+    tx.onerror = () => mal(tx.error);
+  });
+}
+/** (1.34.1) Olvida la carpeta guardada: se vuelve a descargar en Descargas. */
+export const olvidarCarpeta = () => guardarCarpeta(null).catch(() => {});
+
+export class CarpetaNoSirve extends Error {}
+/** Abre el selector de carpetas (empieza en el Escritorio) y la recuerda. null si se canceló.
+ *  (1.34.1) Si Chrome se cuelga al revisar el permiso de esa carpeta (le pasa con «Mi unidad» de Google Drive en
+ *  Chrome 158: el 25-11-2026 el botón Generar quedó mudo), NO se guarda y lanza CarpetaNoSirve. */
+export async function elegirCarpeta(): Promise<Carpeta | null> {
+  let c: Carpeta;
   try {
-    if ((await c.queryPermission({ mode: 'readwrite' })) === 'granted') return true;
-    return (await c.requestPermission({ mode: 'readwrite' })) === 'granted';
-  } catch { return false; }
+    c = await (window as any).showDirectoryPicker({ id: 'proyeccion', mode: 'readwrite', startIn: 'desktop' });
+  } catch { return null; }
+  const q = await conLimite(c.queryPermission({ mode: 'readwrite' }).catch(() => 'denied' as PermissionState), 3000);
+  if (q === COLGADA) throw new CarpetaNoSirve();
+  try { await guardarCarpeta(c); } catch { /* sin base: sirve solo esta vez */ }
+  return c;
+}
+
+/** Pide (si hace falta) el permiso de escribir en la carpeta. Llamarlo AL TOCAR "Generar" (necesita el toque).
+ *  (1.34.1) Nunca se queda esperando: 'colgada' si Chrome no responde (Google Drive). */
+export async function permisoCarpeta(c: Carpeta): Promise<'si' | 'no' | 'colgada'> {
+  try {
+    const q = await conLimite(c.queryPermission({ mode: 'readwrite' }), 3000);
+    if (q === COLGADA) return 'colgada';
+    if (q === 'granted') return 'si';
+    // Aquí sí puede salir el cuadro de Chrome "¿Permitir editar?": se le da tiempo a la persona para contestar.
+    const r = await conLimite(c.requestPermission({ mode: 'readwrite' }), 60_000);
+    if (r === COLGADA) return 'colgada';
+    return r === 'granted' ? 'si' : 'no';
+  } catch { return 'no'; }
 }
 
 /** (1.22.0) Guarda el archivo en la carpeta (con permiso ya dado) o, si no se puede, lo descarga. Devuelve la carpeta o null. */
@@ -212,7 +237,7 @@ export async function generarProyeccion(minuta: Pick<MinutaData, 'cantos' | 'fec
   portada: { versiculo: string; referencia: string },
   onEstado: (e: { etapa: 'bajando' | 'armando'; progreso?: number }) => void,
   carpeta: Carpeta | null = null,
-  predicacion: ArrayBuffer | null = null): Promise<{ carpeta: string | null; sinLetra: string[] }> {
+  predicacion: ArrayBuffer | null = null): Promise<{ carpeta: string | null; sinLetra: string[]; carpetaFallo: boolean }> {
   const meta = await leerMeta();
   // (1.32.0) Letra de los Especiales con foto (en paralelo con la bajada del maestro). Si la IA falla, la proyección
   // sale igual (solo con "ESPECIAL <NOMBRE>") y se avisa cuáles quedaron sin letra.
@@ -242,14 +267,18 @@ export async function generarProyeccion(minuta: Pick<MinutaData, 'cantos' | 'fec
   if (minuta.id) fetch('/api/proyeccion/generada', {
     method: 'POST', headers: { ...cabeceras(), 'content-type': 'application/json' }, body: JSON.stringify({ minutaId: minuta.id }),
   }).catch(() => {});
+  let carpetaFallo = false;
   if (carpeta) {
-    try {
+    // (1.34.1) Con límite: si la carpeta (Google Drive) no responde, se descarga igual en vez de quedarse esperando.
+    const listo = await conLimite((async () => {
       const archivo = await carpeta.getFileHandle(nombreArchivo(minuta.fecha), { create: true });
       const w = await (archivo as any).createWritable();
       await w.write(blob);
       await w.close();
-      return { carpeta: carpeta.name, sinLetra };
-    } catch { /* sin permiso o carpeta movida: se descarga */ }
+      return true;
+    })().catch(() => false), 30_000);
+    if (listo === true) return { carpeta: carpeta.name, sinLetra, carpetaFallo };
+    carpetaFallo = listo === COLGADA;
   }
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
@@ -259,7 +288,7 @@ export async function generarProyeccion(minuta: Pick<MinutaData, 'cantos' | 'fec
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 60_000);
-  return { carpeta: null, sinLetra };
+  return { carpeta: null, sinLetra, carpetaFallo };
 }
 
 /** Computador: mouse y pantalla ancha (en el celular la opción no aparece). */
