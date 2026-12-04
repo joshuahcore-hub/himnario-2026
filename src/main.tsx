@@ -8,6 +8,10 @@ import "./index.css";
 import { fijarVertical } from "@/hooks/useHorizontal";
 import { iniciarCompaGlobal } from "@/lib/compaGlobal";
 import { hayGuardiaSalida } from "@/lib/guardiaSalida";
+import { protegerDatos } from "@/lib/api";
+
+// (1.34.3) La llave del equipo con copia en cookie + almacenamiento persistente: el perfil no se pierde si Android limpia.
+protegerDatos();
 
 // La app va en vertical; solo el himno abierto y el lector de minutas permiten girar (useHorizontal).
 fijarVertical();

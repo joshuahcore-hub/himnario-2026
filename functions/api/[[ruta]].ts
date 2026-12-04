@@ -404,6 +404,72 @@ async function rutasMinutas(request: Request, env: Env, partes: string[]): Promi
   throw new ErrorApi(405, 'Operación no permitida.');
 }
 
+// ---------- Uso y llaves sueltas (1.34.3, Josué 04-12-2026: recuperar perfiles sin que la persona haga nada) ----------
+
+function modeloDe(request: Request): string | null {
+  const m = (request.headers.get('sec-ch-ua-model') || '').replace(/"/g, '').trim();
+  return m ? m.slice(0, 60) : null;
+}
+
+/** Perfil conocido: anota último uso (máx. 1 escritura cada 10 min). Llave desconocida: la anota como suelta. */
+async function anotarUso(request: Request, env: Env, d: Dispositivo | null, ip: string) {
+  const llave = llaveDe(request);
+  if (!llave) return;
+  const t = ahora();
+  const ua = (request.headers.get('user-agent') || '').slice(0, 250);
+  const modelo = modeloDe(request);
+  if (d) {
+    await env.DB.prepare(`UPDATE dispositivos SET ultimo_uso = ?, ultima_ip = ?, ua = ?, modelo = COALESCE(?, modelo)
+                          WHERE id = ? AND (ultimo_uso IS NULL OR ultimo_uso < ?)`)
+      .bind(t, ip, ua, modelo, d.id, new Date(Date.now() - 10 * 60_000).toISOString()).run();
+    return;
+  }
+  await env.DB.prepare(`INSERT INTO llaves_sueltas (llave_hash, primera, ultima, veces, ip, ua, modelo) VALUES (?, ?, ?, 1, ?, ?, ?)
+                        ON CONFLICT (llave_hash) DO UPDATE SET ultima = excluded.ultima, veces = veces + 1, ip = excluded.ip,
+                          ua = excluded.ua, modelo = COALESCE(excluded.modelo, modelo)`)
+    .bind(await sha256(llave), t, t, ip, ua, modelo).run();
+}
+
+/** Tablas que apuntan a un perfil: al unir dos perfiles, todo lo del duplicado pasa al original. */
+const REFERENCIAS: [string, string][] = [
+  ['minutas', 'creada_por'], ['minutas', 'editada_por'], ['historial', 'dispositivo_id'], ['ia_uso', 'dispositivo_id'],
+  ['recordatorios', 'autor_id'], ['recordatorios', 'para_id'], ['suscripciones', 'dispositivo_id'],
+  ['notificaciones', 'dispositivo_id'], ['canciones_extra', 'creada_por'],
+];
+
+/** Devuelve al perfil `id` la llave de un equipo: una llave suelta o la de un perfil duplicado (que se une al original). */
+async function vincularLlave(env: Env, id: string, llaveHash: string, duplicadoId: string | null) {
+  const destino = await env.DB.prepare('SELECT id, llave_hash FROM dispositivos WHERE id = ?').bind(id).first<{ id: string; llave_hash: string }>();
+  if (!destino) throw new ErrorApi(404, 'Ese perfil no existe.');
+  let hash = llaveHash;
+  const pasos: D1PreparedStatement[] = [];
+  if (duplicadoId) {
+    if (duplicadoId === id) throw new ErrorApi(400, 'Es el mismo perfil.');
+    const dup = await env.DB.prepare('SELECT id, llave_hash, crea_minutas, ve_minutas, recordatorios_otros, proyeccion FROM dispositivos WHERE id = ?')
+      .bind(duplicadoId).first<any>();
+    if (!dup) throw new ErrorApi(404, 'El duplicado no existe.');
+    hash = dup.llave_hash;
+    for (const [tabla, col] of REFERENCIAS) {
+      pasos.push(env.DB.prepare(`UPDATE ${tabla} SET ${col} = ? WHERE ${col} = ?`).bind(id, duplicadoId));
+    }
+    // Permisos: lo mejor de los dos (nada que la persona ya tenía se pierde).
+    pasos.push(env.DB.prepare(`UPDATE dispositivos SET crea_minutas = MAX(crea_minutas, ?), ve_minutas = MAX(ve_minutas, ?),
+      recordatorios_otros = MAX(COALESCE(recordatorios_otros, 0), ?), proyeccion = MAX(COALESCE(proyeccion, 0), ?) WHERE id = ?`)
+      .bind(dup.crea_minutas || 0, dup.ve_minutas || 0, dup.recordatorios_otros || 0, dup.proyeccion || 0, id));
+    pasos.push(env.DB.prepare('DELETE FROM dispositivos WHERE id = ?').bind(duplicadoId));
+  } else {
+    const suelta = await env.DB.prepare('SELECT llave_hash FROM llaves_sueltas WHERE llave_hash = ?').bind(hash).first();
+    if (!suelta) throw new ErrorApi(404, 'Esa llave suelta no existe.');
+    const ocupada = await env.DB.prepare('SELECT id FROM dispositivos WHERE llave_hash = ?').bind(hash).first();
+    if (ocupada) throw new ErrorApi(409, 'Esa llave ya es de un perfil: usa duplicado.');
+  }
+  pasos.push(env.DB.prepare("UPDATE dispositivos SET llave_hash = ?, estado = 'aprobado', oculta = 0, actualizado = ? WHERE id = ?")
+    .bind(hash, ahora(), id));
+  pasos.push(env.DB.prepare('DELETE FROM llaves_sueltas WHERE llave_hash = ?').bind(hash));
+  await env.DB.batch(pasos);
+  return { ok: true, id, llave_anterior_reemplazada: destino.llave_hash !== hash };
+}
+
 // ---------- Acceso (pedir permiso de creador, ver mi estado) ----------
 
 async function rutasAcceso(request: Request, env: Env, partes: string[], ip: string): Promise<Response> {
@@ -411,7 +477,12 @@ async function rutasAcceso(request: Request, env: Env, partes: string[], ip: str
 
   if (accion === 'yo' && request.method === 'GET') {
     const d = await dispositivoActual(request, env);
-    return json(d ? datosAcceso(d) : { estado: 'ninguno' });
+    // (1.34.3) Registro de uso: perfil visto (cuándo/desde dónde) o llave suelta (equipo que perdió su llave y quedó
+    // sin nombre): con eso el conector lo vuelve a unir a su perfil sin que la persona escriba nada. No frena la respuesta.
+    try { await anotarUso(request, env, d, ip); } catch { /* nunca romper /acceso/yo por el registro */ }
+    const r = json(d ? datosAcceso(d) : { estado: 'ninguno' });
+    r.headers.set('Accept-CH', 'Sec-CH-UA-Model');
+    return r;
   }
 
   if (accion === 'yo' && request.method === 'PATCH') {
@@ -462,6 +533,7 @@ async function rutasAcceso(request: Request, env: Env, partes: string[], ip: str
     await env.DB.prepare(`INSERT INTO dispositivos (id, llave_hash, nombre, color, rol, estado, crea_minutas, ve_minutas, ip, creado, actualizado)
                           VALUES (?, ?, ?, ?, 'creador', 'aprobado', ?, 0, ?, ?, ?)`)
       .bind(nuevoId, hash, nombre, color, creaMinutas, ip, t, t).run();
+    await env.DB.prepare('DELETE FROM llaves_sueltas WHERE llave_hash = ?').bind(hash).run();
     avisar(env, { tipo: 'registro', autorId: nuevoId, autor: nombre });
     return json(datosAcceso({ nombre, color, rol: 'creador', estado: 'aprobado', crea_minutas: creaMinutas, ve_minutas: 0 }), 201);
   }
@@ -797,6 +869,23 @@ async function rutasConector(request: Request, env: Env, partes: string[]): Prom
     const { results } = await env.DB.prepare(`SELECT id, nombre, color, rol, estado, crea_minutas, ve_minutas, ajustes_remotos, ajustes_vistos,
       creado, actualizado FROM dispositivos ORDER BY creado`).all<any>();
     return json(results.map(f => ({ ...f, ajustes_remotos: leerAjustesRemotos(f.ajustes_remotos) ?? null })));
+  }
+  // (1.34.3) Perfiles con su último uso, llaves sueltas y unir una llave a su perfil.
+  if (partes[1] === 'uso' && request.method === 'GET') {
+    const { results } = await env.DB.prepare(`SELECT id, nombre, estado, creado, ultimo_uso, ultima_ip, ua, modelo,
+      (SELECT MAX(fecha) FROM historial h WHERE h.dispositivo_id = d.id) AS ult_minuta FROM dispositivos d ORDER BY creado`).all<any>();
+    return json(results);
+  }
+  if (partes[1] === 'sueltas' && request.method === 'GET') {
+    const { results } = await env.DB.prepare('SELECT * FROM llaves_sueltas ORDER BY ultima DESC LIMIT 200').all<any>();
+    return json(results);
+  }
+  if (partes[1] === 'dispositivos' && partes[2] && partes[3] === 'vincular' && request.method === 'POST') {
+    const body = await leerJson(request);
+    const llave = typeof body.llave_hash === 'string' ? body.llave_hash : '';
+    const dup = typeof body.duplicado === 'string' ? body.duplicado : null;
+    if (!dup && !/^[0-9a-f]{64}$/.test(llave)) throw new ErrorApi(400, 'Falta llave_hash o duplicado.');
+    return json(await vincularLlave(env, partes[2], llave, dup));
   }
   if (partes[1] === 'dispositivos' && partes[2] && partes[3] === 'ajustes' && request.method === 'POST') {
     const body = await leerJson(request);
