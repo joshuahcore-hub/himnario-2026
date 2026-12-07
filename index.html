@@ -81,6 +81,17 @@
         if(m)m.href='/'+(c==='estandar'?(d?'manifest-oscuro':'manifest'):'manifest-'+c+(d?'-oscuro':''))+'.webmanifest';
       }catch(e){}})();
     </script>
+    <script>
+      // 07-12-2026 (C5): red de seguridad en ES5. Si el navegador es tan antiguo que la app no arranca (error de sintaxis),
+      // en vez de quedar en blanco dice qué actualizar.
+      (function(){var fallo=false;window.addEventListener('error',function(e){var m=(e&&e.message)||'';if(/SyntaxError|Unexpected token/.test(m))fallo=true;},true);
+      window.addEventListener('load',function(){setTimeout(function(){var r=document.getElementById('root');if(!fallo||(r&&r.childElementCount)||document.getElementById('sin-arranque'))return;
+      var d=document.createElement('div');d.id='sin-arranque';d.setAttribute('style','position:fixed;top:0;left:0;right:0;bottom:0;z-index:99999;background:#1C1A18;color:#f5f1ea;font:16px/1.5 sans-serif;padding:32px 24px;text-align:center;display:flex;flex-direction:column;justify-content:center;visibility:visible');
+      d.innerHTML='<div style="font-size:22px;font-weight:700;margin-bottom:14px">Himnario NC no pudo abrir</div><div>Este celular tiene una versión antigua de <b>Google Chrome</b>. Actualízalo en Play Store y vuelve a abrir Himnario NC.</div>'+
+      '<a href="https://play.google.com/store/apps/details?id=com.android.chrome" style="display:block;margin:22px auto 0;padding:14px 18px;background:#7a5c3a;color:#fff;border-radius:12px;text-decoration:none;font-weight:700;max-width:320px">Actualizar Chrome</a>'+
+      '<a href="https://play.google.com/store/apps/details?id=com.google.android.webview" style="display:block;margin:12px auto 0;color:inherit;opacity:.8;max-width:320px">Actualizar Android System WebView</a>';
+      document.body.appendChild(d);},1500);});})();
+    </script>
     <div id="root"></div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

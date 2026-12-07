@@ -1,3 +1,5 @@
+// 07-12-2026 (C5): PRIMERO, lo que falta en Chrome antiguos (Chrome 74 abría la app en blanco).
+import './viejos';
 import { createRoot } from "react-dom/client";
 import { flushSync } from "react-dom";
 import { registerSW } from "virtual:pwa-register";

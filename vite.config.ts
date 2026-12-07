@@ -60,7 +60,12 @@ function huellasNitidas() {
   return m;
 }
 
+// 07-12-2026 (C5): Chrome/WebView antiguos (Chrome 74 = Android 10 de fábrica) no entienden ?. ni ?? → la app quedaba EN BLANCO.
+// Se baja la sintaxis a Chrome 61 (src/viejos.ts agrega las funciones que faltan). Probar con herramientas/android/chrome_viejo.py.
+const VIEJOS = ["chrome61", "safari12", "firefox60", "edge79"];
+
 export default defineConfig({
+  build: { target: VIEJOS, cssTarget: VIEJOS },
   server: {
     host: "0.0.0.0",
     port: 5000,
