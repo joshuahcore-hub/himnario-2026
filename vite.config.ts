@@ -64,6 +64,19 @@ function huellasNitidas() {
 // Se baja la sintaxis a Chrome 61 (src/viejos.ts agrega las funciones que faltan). Probar con herramientas/android/chrome_viejo.py.
 const VIEJOS = ["chrome61", "safari12", "firefox60", "edge79"];
 
+// 08-12-2026 (C5): sonner (avisos) mete su CSS por JS en un <style>, así que postcss_viejos.js no lo ve.
+// Su "inset:0" (Chrome 87+) se cambia por los 4 lados, que entiende todo navegador (mismo resultado).
+function sonnerViejos(): Plugin {
+  return {
+    name: "sonner-viejos",
+    enforce: "pre",
+    transform(code, id) {
+      if (!/[\\/]node_modules[\\/]sonner[\\/]/.test(id) || !code.includes("inset:0")) return null;
+      return { code: code.split("inset:0;").join("top:0;right:0;bottom:0;left:0;"), map: null };
+    },
+  };
+}
+
 export default defineConfig({
   build: { target: VIEJOS, cssTarget: VIEJOS },
   server: {
@@ -82,6 +95,7 @@ export default defineConfig({
   },
   plugins: [
     react(),
+    sonnerViejos(),
     manifiestoOscuro(),
     // (1.19.18, Josué) El script de la app "bloquea el dibujo": el navegador no pinta la página vacía mientras carga
     // (al recargar se seguía viendo un instante solo el fondo). Ver src/main.tsx.
