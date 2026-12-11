@@ -23,5 +23,10 @@ for num in sorted(libros):
         caps.append([vs[i] for i in range(1, len(vs) + 1)])
     salida_libros.append({'n': l['n'], 'c': caps})
 assert len(salida_libros) == 66, len(salida_libros)
+# 09-12-2026 (C5, regla 54): el original de G: trae erratas (y 2 Crónicas de otra versión): aplicar SIEMPRE las correcciones
+# cotejadas con Bible Gateway RVR1960 (mismo corrector que Ark y la base del conector).
+sys.path.insert(0, r'D:/Work/Claude Code/Mensajes Branham/programa')
+from corregir_biblia_20261208 import arreglar_libros
+print('erratas corregidas:', len(arreglar_libros({'libros': salida_libros})))
 json.dump({'libros': salida_libros}, open(salida, 'w', encoding='utf-8'), ensure_ascii=False, separators=(',', ':'))
 print(f"{len(salida_libros)} libros, {sum(len(c) for l in salida_libros for c in l['c'])} versículos")

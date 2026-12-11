@@ -63,9 +63,30 @@ export async function leerMeta(): Promise<MetaProyeccion> {
   return metaGuardada!;
 }
 
+// Versión de la Biblia (10-12-2026, regla 54): antes la Biblia bajada quedaba en el computador PARA SIEMPRE con la clave fija
+// '/proyeccion/biblia' (una corrección subida a KV nunca llegaba). Al subir una Biblia corregida a KV, subir V_BIB: cada
+// computador la vuelve a bajar y, sin internet, sigue usando la que ya tenía (nunca se queda sin Biblia).
+// Lo sube solo herramientas/biblia_cotejo/subir_nube.py.
+const V_BIB = 1;
+const K_BIB = (v: number) => (v === 1 ? '/proyeccion/biblia' : `/proyeccion/biblia/v${v}`);
 let bibliaGuardada: Promise<Biblia> | null = null;
+async function bibliaConVersion(): Promise<Response> {
+  try {
+    const r = await conCache(K_BIB(V_BIB), `biblia?v=${V_BIB}`);
+    if ('caches' in window && V_BIB > 1) {
+      const cache = await caches.open(CACHE);
+      for (let v = 1; v < V_BIB; v++) await cache.delete(K_BIB(v)).catch(() => false);
+    }
+    return r;
+  } catch (e) { // sin señal: la versión anterior que ya estaba guardada
+    if (!(e instanceof ErrorDeRed) || !('caches' in window)) throw e;
+    const cache = await caches.open(CACHE);
+    for (let v = V_BIB - 1; v >= 1; v--) { const g = await cache.match(K_BIB(v)); if (g) return g; }
+    throw e;
+  }
+}
 export function leerBiblia(): Promise<Biblia> {
-  bibliaGuardada ??= conCache('/proyeccion/biblia', 'biblia').then(r => r.json()).catch(e => { bibliaGuardada = null; throw e; });
+  bibliaGuardada ??= bibliaConVersion().then(r => r.json()).catch(e => { bibliaGuardada = null; throw e; });
   return bibliaGuardada;
 }
 
