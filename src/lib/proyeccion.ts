@@ -67,7 +67,7 @@ export async function leerMeta(): Promise<MetaProyeccion> {
 // '/proyeccion/biblia' (una corrección subida a KV nunca llegaba). Al subir una Biblia corregida a KV, subir V_BIB: cada
 // computador la vuelve a bajar y, sin internet, sigue usando la que ya tenía (nunca se queda sin Biblia).
 // Lo sube solo herramientas/biblia_cotejo/subir_nube.py.
-const V_BIB = 1;
+const V_BIB = 2;
 const K_BIB = (v: number) => (v === 1 ? '/proyeccion/biblia' : `/proyeccion/biblia/v${v}`);
 let bibliaGuardada: Promise<Biblia> | null = null;
 async function bibliaConVersion(): Promise<Response> {
