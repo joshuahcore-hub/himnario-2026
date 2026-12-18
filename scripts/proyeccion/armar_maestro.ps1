@@ -1,4 +1,4 @@
-# Proyección (1.12.0): arma el PowerPoint MAESTRO = portada + TODAS las alabanzas del himnario (cada una con SU
+﻿# Proyección (1.12.0): arma el PowerPoint MAESTRO = portada + TODAS las alabanzas del himnario (cada una con SU
 # diseño, "mantener formato de origen") + las imágenes fijas del final, y un índice himno -> diapositivas.
 # Usa el método verificado de "PowerPoint culto\programa\armar_ppt.ps1" (PowerPoint instalado, por COM).
 # Uso:
@@ -12,6 +12,15 @@ $ErrorActionPreference = "Stop"
 $Salida = [IO.Path]::GetFullPath($Salida)
 if (Test-Path $Salida) { Remove-Item $Salida }
 $lista = Get-Content -Raw -Encoding UTF8 $Canciones | ConvertFrom-Json
+# Regla 64 (16-12-2026, C5): la letra de cada alabanza se coteja con el PDF oficial del himnario. Solo AVISA (las letras
+# no se corrigen sin preguntar a Josue); el maestro se arma igual. Detalle: Trabajos generales\PowerPoint culto\programa\cotejo_vistas.json
+try {
+    $env:PYTHONIOENCODING = "utf-8"; $encAntes = [Console]::OutputEncoding; [Console]::OutputEncoding = [Text.Encoding]::UTF8
+    $cot = & python "D:\Work\Claude Code\Trabajos generales\PowerPoint culto\programa\cotejar_himnario.py" --archivos @($lista | ForEach-Object { $_.archivo }) 2>&1
+    $rcCot = $LASTEXITCODE; [Console]::OutputEncoding = $encAntes
+    if ($rcCot -eq 1) { foreach ($l in $cot) { if ("$l".Trim()) { Write-Output "AVISO LETRA: $l" } }; Write-Output "AVISO LETRA: preguntar a Josue cual se canta antes de dar por buena esa letra." }
+    elseif ($rcCot -ne 0) { Write-Output "AVISO: no se pudo cotejar la letra con el himnario (codigo $rcCot)" }
+} catch { Write-Output "AVISO: no se pudo cotejar la letra con el himnario: $_" }
 
 Copy-Item $Plantilla $Salida
 $app = New-Object -ComObject PowerPoint.Application
