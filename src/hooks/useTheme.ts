@@ -52,7 +52,7 @@ export function applyTheme(next: Theme) {
   cambiarSinParpadeo(() => {
     document.documentElement.classList.toggle('dark', next === 'dark');
     aplicarColoresDelSistema(next === 'dark');
-    localStorage.setItem('theme', next);
+    try { localStorage.setItem('theme', next); } catch { /* sin espacio: queda para esta vez */ }
   });
 }
 

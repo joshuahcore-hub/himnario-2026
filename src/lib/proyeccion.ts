@@ -53,7 +53,8 @@ let metaGuardada: MetaProyeccion | null = null;
 export async function leerMeta(): Promise<MetaProyeccion> {
   try {
     metaGuardada = await (await pedir('meta')).json();
-    localStorage.setItem('himnario_proyeccion_meta', JSON.stringify(metaGuardada));
+    // Memoria del navegador llena: igual se proyecta con lo que llegó (antes el error de espacio hacía fallar «Generar proyección»).
+    try { localStorage.setItem('himnario_proyeccion_meta', JSON.stringify(metaGuardada)); } catch { /* sin espacio */ }
   } catch (e) {
     // Sin internet: la última que se usó (su maestro ya está guardado).
     const g = localStorage.getItem('himnario_proyeccion_meta');
