@@ -113,7 +113,13 @@ function leerFecha(texto: string, hoy: Date): string | null {
     const dia = Number(m[1]), mes = Number(m[2] ?? m[5]), a = m[3] ?? m[6];
     if (dia < 1 || dia > 31 || mes < 1 || mes > 12) continue;
     let anio = a ? Number(a.length === 2 ? `20${a}` : a) : hoy.getFullYear();
-    if (!a && new Date(anio, mes - 1, dia) < new Date(hoy.getFullYear(), hoy.getMonth(), hoy.getDate() - 60)) anio++;
+    // Sin año: la fecha cae entre 60 días atrás y ~10 meses adelante. En diciembre "03/01" = enero que viene;
+    // (21-12-2026, cambio de año) en enero "31/12" = el diciembre que pasó, no el del año siguiente.
+    if (!a) {
+      const f = new Date(anio, mes - 1, dia);
+      if (f < new Date(hoy.getFullYear(), hoy.getMonth(), hoy.getDate() - 60)) anio++;
+      else if (f > new Date(hoy.getFullYear(), hoy.getMonth(), hoy.getDate() + 305)) anio--;
+    }
     return `${anio}-${String(mes).padStart(2, '0')}-${String(dia).padStart(2, '0')}`;
   }
   return null;
